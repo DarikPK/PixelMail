@@ -58,6 +58,7 @@ const Login = () => {
         }}
       >
         <Paper elevation={3} sx={{ p: 4, width: '100%', borderRadius: 2 }}>
+          <Box component="img" src="/pixelmail-logo-v2-192.png" alt="Pixel Mail" sx={{ display: 'block', width: 76, height: 76, mx: 'auto', mb: 1.5, borderRadius: '16px' }} />
           <Typography component="h1" variant="h5" align="center" gutterBottom sx={{ fontWeight: 'bold' }}>
             PixelMail
           </Typography>

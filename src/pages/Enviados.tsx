@@ -1,3 +1,4 @@
+import PrivateMoveButton from '../components/PrivateMoveButton';
 import {
   Avatar,
   Box,
@@ -168,6 +169,7 @@ const Enviados = () => {
             <Typography variant="caption" sx={{ fontWeight: 'bold', fontSize: '11px', color: 'text.secondary' }}>
               {selectedEmailIds.length} seleccionados
             </Typography>
+            <PrivateMoveButton />
             <Button size="small" variant="outlined" onClick={bulkMoveToTrash} sx={{ fontSize: '10.5px', py: 0.3, px: 1.2, textTransform: 'none', height: '26px' }}>
               Eliminar
             </Button>

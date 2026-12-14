@@ -6,6 +6,8 @@ import {
   Paper,
   Button,
   Switch,
+  Chip,
+  Popper,
   FormControlLabel,
   Alert,
   Snackbar,
@@ -21,6 +23,20 @@ import {
   DialogActions
 } from '@mui/material';
 import { useAuth } from '../contexts/AuthContext';
+import { db } from '../config/firebase';
+import {
+  doc,
+  collection,
+  query,
+  where,
+  getDocFromServer,
+  getDocsFromServer,
+  onSnapshot,
+  runTransaction,
+  updateDoc,
+  arrayUnion,
+  arrayRemove
+} from 'firebase/firestore';
 import { useEmails } from '../contexts/EmailContext';
 import { useSignatures } from '../contexts/SignatureContext';
 import { useToast } from '../contexts/ToastContext';
@@ -126,6 +142,576 @@ const cleanHTMLOfEmptyBRs = (html: string): string => {
   return doc.body.innerHTML;
 };
 
+// PIXEL_RECIPIENT_CHIPS_V1
+
+const isValidRecipient = (address: string) =>
+  /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(address);
+
+const uniqueRecipients = (addresses: string[]) =>
+  addresses.filter((address, index, all) =>
+    all.findIndex(
+      (other) => other.toLowerCase() === address.toLowerCase()
+    ) === index
+  );
+
+const parseRecipientList = (value: string) => {
+  const items = uniqueRecipients(
+    value
+      .split(/[,;\r\n]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        const match = part.match(/<([^<>]+)>\s*$/);
+        return match ? match[1].trim() : part;
+      })
+  );
+
+  return {
+    items,
+    invalid: items.filter(
+      (address) => !isValidRecipient(address)
+    )
+  };
+};
+
+interface RecipientFieldProps {
+  label: string;
+  name: string;
+  value: string;
+  draft: string;
+  setValue: React.Dispatch<React.SetStateAction<string>>;
+  setDraft: React.Dispatch<React.SetStateAction<string>>;
+  compact: boolean;
+  suggestions: string[];
+  excludedRecipients: string[];
+  onDeleteSuggestion: (address: string) => Promise<void>;
+  disabled: boolean;
+}
+
+const RecipientField = ({
+  label,
+  name,
+  value,
+  draft,
+  setValue,
+  setDraft,
+  compact,
+  suggestions,
+  excludedRecipients,
+  onDeleteSuggestion,
+  disabled
+}: RecipientFieldProps) => {
+
+  const [attempted, setAttempted] = useState(false);
+  // PIXEL_RECIPIENT_SUGGESTIONS_V1
+  // PIXEL_RECIPIENT_SUGGESTIONS_V2
+  const inputRef = useRef<HTMLInputElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  const [focused, setFocused] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+
+  const matches = useMemo(() => {
+    const excluded = new Set(
+      excludedRecipients.map((address) => address.toLowerCase())
+    );
+
+    const search = draft.trim().toLowerCase();
+
+    if (search.length < 2) return [];
+
+    return suggestions
+      .filter((address) =>
+        !excluded.has(address.toLowerCase()) &&
+        address.toLowerCase().includes(search)
+      )
+      .sort((a, b) =>
+        Number(b.toLowerCase().startsWith(search)) -
+        Number(a.toLowerCase().startsWith(search))
+      )
+      .slice(0, 4);
+
+  }, [suggestions, excludedRecipients, draft]);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [draft]);
+
+  const selectSuggestion = (address: string) => {
+    setValue((previous) =>
+      uniqueRecipients([
+        ...parseRecipientList(previous).items,
+        address
+      ]).join(', ')
+    );
+
+    setDraft('');
+    setAttempted(false);
+    setActiveIndex(-1);
+    setFocused(false);
+    inputRef.current?.focus();
+  };
+
+  const recipients = parseRecipientList(value).items;
+
+  const commitDraft = (raw: string = draft) => {
+    const parsed = parseRecipientList(raw);
+
+    if (!parsed.items.length) {
+      setDraft('');
+      setAttempted(false);
+      return true;
+    }
+
+    if (parsed.invalid.length) {
+      setAttempted(true);
+      return false;
+    }
+
+    setValue((previous) =>
+      uniqueRecipients([
+        ...parseRecipientList(previous).items,
+        ...parsed.items
+      ]).join(', ')
+    );
+
+    setDraft('');
+    setAttempted(false);
+
+    return true;
+  };
+
+  const removeRecipient = (address: string) => {
+    setValue((previous) =>
+      parseRecipientList(previous).items
+        .filter(
+          (item) => item.toLowerCase() !== address.toLowerCase()
+        )
+        .join(', ')
+    );
+  };
+
+  const invalidDraft = attempted &&
+    parseRecipientList(draft).invalid.length > 0;
+
+  return (
+    <Box ref={anchorRef} sx={{
+      width: '100%',
+      minWidth: 0,
+      mt: compact ? 0.8 : 1.5,
+      mb: compact ? 0.5 : 1
+    }}>
+
+      <Box
+        sx={{
+          border: '1px solid',
+          borderColor: invalidDraft
+            ? 'error.main'
+            : 'rgba(255,255,255,0.18)',
+          borderRadius: '12px',
+          px: 1.2,
+          py: compact ? 0.4 : 0.8,
+          minWidth: 0,
+          transition: 'border-color 150ms',
+          '&:focus-within': {
+            borderColor: invalidDraft
+              ? 'error.main'
+              : 'primary.main'
+          }
+        }}
+      >
+
+        <Typography
+          variant="caption"
+          sx={{
+            color: 'text.secondary',
+            fontWeight: 600
+          }}
+        >
+          {label}
+        </Typography>
+
+        <Box sx={{
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 0.6,
+          minWidth: 0
+        }}>
+
+          {recipients.map((address) => (
+            <Chip
+              key={address.toLowerCase()}
+              label={address}
+              size="small"
+              color={
+                isValidRecipient(address)
+                  ? 'primary'
+                  : 'error'
+              }
+              variant="outlined"
+              onDelete={
+                disabled
+                  ? undefined
+                  : () => removeRecipient(address)
+              }
+              sx={{
+                maxWidth: '100%',
+                borderRadius: '8px',
+                bgcolor: 'rgba(59,130,246,0.10)',
+                '& .MuiChip-label': {
+                  fontSize: '12px',
+                  fontWeight: 500
+                }
+              }}
+            />
+          ))}
+
+          <TextField
+            inputRef={inputRef}
+            variant="standard"
+            size="small"
+            value={draft}
+            disabled={disabled}
+            placeholder={
+              recipients.length
+                ? 'Agregar otro...'
+                : 'ejemplo@correo.com'
+            }
+            name={name}
+            autoComplete="new-password"
+
+            onChange={(event) => {
+              const next = event.target.value;
+              setDraft(next);
+              setFocused(true);
+              setAttempted(false);
+
+              if (/[,;\r\n]$/.test(next)) {
+                commitDraft(next);
+              }
+            }}
+
+            onFocus={() => {
+              setFocused(true);
+              setActiveIndex(-1);
+            }}
+
+            onBlur={() => {
+              setFocused(false);
+              setActiveIndex(-1);
+              commitDraft();
+            }}
+
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+
+              if (event.key === 'Escape') {
+                setFocused(false);
+                setActiveIndex(-1);
+                event.preventDefault();
+                return;
+              }
+
+              if (
+                matches.length > 0 &&
+                (event.key === 'ArrowDown' ||
+                 event.key === 'ArrowUp')
+              ) {
+                event.preventDefault();
+                setFocused(true);
+
+                setActiveIndex((previous) =>
+                  event.key === 'ArrowDown'
+                    ? (previous + 1) % matches.length
+                    : previous <= 0
+                      ? matches.length - 1
+                      : previous - 1
+                );
+
+                return;
+              }
+
+              if (
+                event.key === 'Enter' &&
+                focused &&
+                activeIndex >= 0 &&
+                matches[activeIndex]
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+
+                selectSuggestion(matches[activeIndex]);
+                return;
+              }
+
+              const separator = [
+                'Enter',
+                ',',
+                ';'
+              ].includes(event.key);
+
+              if (separator || event.key === 'Tab') {
+
+                if (separator) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+
+                commitDraft();
+              }
+
+              if (
+                event.key === 'Backspace' &&
+                !draft &&
+                recipients.length > 0
+              ) {
+                event.preventDefault();
+                removeRecipient(
+                  recipients[recipients.length - 1]
+                );
+              }
+            }}
+
+            onPaste={(event) => {
+              const pasted = event.clipboardData.getData('text');
+
+              if (/[,;\r\n]/.test(pasted)) {
+                event.preventDefault();
+
+                const combined = [draft, pasted]
+                  .filter(Boolean)
+                  .join('; ')
+                  .replace(/\r?\n/g, '; ');
+
+                setDraft(combined);
+                commitDraft(combined);
+              }
+            }}
+
+            slotProps={{
+              input: {
+                disableUnderline: true
+              },
+              htmlInput: {
+                'aria-label': label,
+                'data-lpignore': 'true',
+                'data-1p-ignore': 'true',
+                'aria-autocomplete': 'none',
+                autoComplete: 'new-password',
+                'data-form-type': 'other',
+                spellCheck: false,
+                inputMode: 'email'
+              }
+            }}
+
+            sx={{
+              flex: '1 1 140px',
+              minWidth: '100px',
+              maxWidth: '100%',
+              m: '0 !important',
+              '& input': {
+                fontSize: '13px',
+                py: 0.65
+              }
+            }}
+          />
+
+        </Box>
+      </Box>
+
+      <Popper
+        open={focused && !disabled && matches.length > 0}
+        anchorEl={anchorRef.current}
+        placement="bottom-start"
+        sx={{
+          zIndex: 1500,
+          width: 'min(380px, calc(100vw - 24px))'
+        }}
+      >
+        <Paper
+          elevation={8}
+          sx={{
+            mt: 0.5,
+            borderRadius: '10px',
+            border: '1px solid rgba(255,255,255,0.12)',
+            bgcolor: 'background.paper',
+            maxHeight: 155,
+            overflowY: 'auto'
+          }}
+        >
+          
+
+          <Box role="listbox" aria-label="Destinatarios sugeridos">
+            {matches.map((address, index) => (
+              <Box
+                key={address.toLowerCase()}
+                onMouseEnter={() => setActiveIndex(index)}
+                sx={{
+                  display: 'flex',
+                  alignItems: 'stretch',
+                  minHeight: 30,
+                  bgcolor: index === activeIndex
+                    ? 'action.selected'
+                    : 'transparent'
+                }}
+              >
+                <Button
+                  type="button"
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  tabIndex={-1}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                  }}
+                  onClick={() => selectSuggestion(address)}
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 30,
+                    px: 1.2,
+                    py: 0.4,
+                    justifyContent: 'flex-start',
+                    textTransform: 'none',
+                    textAlign: 'left',
+                    color: 'text.primary',
+                    fontSize: '12px',
+                    borderRadius: 0,
+                    overflowWrap: 'anywhere'
+                  }}
+                >
+                  {address}
+                </Button>
+
+                <Button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`Eliminar sugerencia ${address}`}
+                  title="Eliminar del historial"
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+
+                    setActiveIndex(-1);
+                    void onDeleteSuggestion(address);
+                  }}
+                  sx={{
+                    minWidth: 30,
+                    width: 30,
+                    p: 0,
+                    borderRadius: 0,
+                    color: 'text.secondary',
+                    fontSize: '17px',
+                    '&:hover': {
+                      color: 'error.main',
+                      bgcolor: 'rgba(239,68,68,0.10)'
+                    }
+                  }}
+                >
+                  ×
+                </Button>
+              </Box>
+            ))}
+          </Box>
+        </Paper>
+      </Popper>
+
+      {invalidDraft && (
+        <Typography
+          variant="caption"
+          color="error"
+          sx={{ pl: 1 }}
+        >
+          Revisa la dirección de correo electrónico.
+        </Typography>
+      )}
+
+    </Box>
+  );
+};
+
+// PIXEL_RECIPIENT_HISTORY_V1
+
+const recipientHistoryRef = (uid: string) =>
+  doc(db, 'users', uid, 'preferences', 'recipientHistory');
+
+const normalizeHistoryAddresses = (
+  values: unknown[],
+  ownEmail: string
+): string[] => {
+  return uniqueRecipients(
+    values
+      .filter((value): value is string =>
+        typeof value === 'string'
+      )
+      .flatMap((value) => parseRecipientList(value).items)
+      .map((value) => value.toLowerCase())
+      .filter((value) =>
+        isValidRecipient(value) &&
+        value !== ownEmail.toLowerCase()
+      )
+  );
+};
+
+const ensureRecipientHistory = async (
+  uid: string,
+  ownEmail: string
+) => {
+  const ref = recipientHistoryRef(uid);
+  const existing = await getDocFromServer(ref);
+
+  // Incluso un registro vacio cuenta como inicializado.
+  if (existing.exists()) return;
+
+  const historical = await getDocsFromServer(
+    query(
+      collection(db, 'emails'),
+      where('userId', '==', uid)
+    )
+  );
+
+  const addresses: unknown[] = [];
+
+  const asArray = (value: unknown): unknown[] =>
+    Array.isArray(value) ? value : [value];
+
+  for (const snapshot of historical.docs) {
+    const email = snapshot.data();
+
+    if (email.deleted === true) continue;
+
+    if (email.direction === 'inbound') {
+      addresses.push(email.fromEmail || email.from || '');
+    } else if (email.status === 'sent') {
+      addresses.push(
+        ...asArray(email.to),
+        ...asArray(email.cc),
+        ...asArray(email.bcc)
+      );
+    }
+  }
+
+  const normalized = normalizeHistoryAddresses(
+    addresses,
+    ownEmail
+  );
+
+  await runTransaction(db, async (transaction) => {
+    const current = await transaction.get(ref);
+
+    if (!current.exists()) {
+      transaction.set(ref, {
+        addresses: normalized,
+        schemaVersion: 1
+      });
+    }
+  });
+};
+
 const Redactar = () => {
   const { user } = useAuth();
   const { emails } = useEmails();
@@ -158,9 +744,151 @@ const Redactar = () => {
     };
   }, []);
 
+  // PIXEL_SENDER_ALIAS_V1
+
+  const [senderAlias, setSenderAlias] = useState('');
+  const [editingSender, setEditingSender] = useState(false);
+
+  const canEditSender =
+    user?.uid === "NqkfuUyz9LMTTjVhs5P1jJjHgAM2" &&
+    user?.email?.toLowerCase() === 'david.lachira@pixel.com.pe';
+
+  const normalizedSenderAlias = senderAlias.trim().toLowerCase();
+
+  const senderAliasValid =
+    !normalizedSenderAlias ||
+    (
+      normalizedSenderAlias.length <= 64 &&
+      /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*$/.test(normalizedSenderAlias)
+    );
+
+  const effectiveSender =
+    canEditSender && normalizedSenderAlias
+      ? `${normalizedSenderAlias}@pixel.com.pe`
+      : (user?.email || '');
+
   const [to, setTo] = useState('');
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
+
+  const [draftTo, setDraftTo] = useState('');
+  const [draftCc, setDraftCc] = useState('');
+  const [draftBcc, setDraftBcc] = useState('');
+
+  const [recipientHistory, setRecipientHistory] = useState<{
+    uid: string;
+    addresses: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    const uid = user.uid;
+    const ownEmail = user.email || '';
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    const initialize = async () => {
+      await ensureRecipientHistory(uid, ownEmail);
+
+      if (cancelled) return;
+
+      unsubscribe = onSnapshot(
+        recipientHistoryRef(uid),
+        (snapshot) => {
+          if (cancelled) return;
+
+          const values = snapshot.data()?.addresses;
+
+          setRecipientHistory({
+            uid,
+            addresses: Array.isArray(values)
+              ? normalizeHistoryAddresses(values, ownEmail)
+              : []
+          });
+        },
+        (error) => {
+          console.error(
+            '[RECIPIENT HISTORY] Error de lectura',
+            error
+          );
+        }
+      );
+    };
+
+    void initialize().catch((error) => {
+      console.error(
+        '[RECIPIENT HISTORY] Error de inicializacion',
+        error
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [user?.uid, user?.email]);
+
+  const recipientSuggestions = useMemo(() => {
+    if (recipientHistory?.uid !== user?.uid) return [];
+
+    return [...(recipientHistory?.addresses || [])].reverse();
+  }, [recipientHistory, user?.uid]);
+
+  const deleteRecipientSuggestion = async (
+    address: string
+  ) => {
+    if (!user?.uid) return;
+
+    try {
+      await updateDoc(recipientHistoryRef(user.uid), {
+        addresses: arrayRemove(address.toLowerCase())
+      });
+
+      console.info(
+        '[RECIPIENT HISTORY] Direccion eliminada'
+      );
+    } catch (error) {
+      console.error('[RECIPIENT HISTORY] Error', error);
+
+      alert('No se pudo eliminar la sugerencia.');
+    }
+  };
+
+  const rememberRecipientHistory = async (
+    values: string[]
+  ) => {
+    if (!user?.uid) return;
+
+    const uid = user.uid;
+    const ownEmail = user.email || '';
+
+    const addresses = normalizeHistoryAddresses(
+      values,
+      ownEmail
+    );
+
+    if (!addresses.length) return;
+
+    if (recipientHistory?.uid !== uid) {
+      await ensureRecipientHistory(uid, ownEmail);
+    }
+
+    await updateDoc(recipientHistoryRef(uid), {
+      addresses: arrayUnion(...addresses)
+    });
+  };
+
+
+  const excludedRecipients = useMemo(() =>
+    uniqueRecipients([
+      ...parseRecipientList(to).items,
+      ...parseRecipientList(cc).items,
+      ...parseRecipientList(bcc).items
+    ]),
+    [to, cc, bcc]
+  );
+
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
 
@@ -169,6 +897,12 @@ const Redactar = () => {
     return Boolean(cc || bcc);
   });
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+
+  // PIXEL_DIRECT_SHARE_V1
+  const sharedAttachmentsRef = useRef(attachments);
+  const processedShareSessions = useRef(new Set<string>());
+
+  sharedAttachmentsRef.current = attachments;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const whatsappInputRef = useRef<HTMLInputElement>(null);
   const [pendingImportFiles, setPendingImportFiles] = useState<File[]>([]);
@@ -180,6 +914,44 @@ const Redactar = () => {
   const [addSignature, setAddSignature] = useState(true);
   const [insertedSignatureId, setInsertedSignatureId] = useState<string | null>(null);
   const [signatureMenuAnchor, setSignatureMenuAnchor] = useState<null | HTMLElement>(null);
+
+  // PIXEL_COMPOSE_FIT_V1
+  const [fitCompose, setFitCompose] = useState(true);
+  const [fitHeight, setFitHeight] = useState(0);
+  const composeRootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!fitCompose) return;
+
+    const measure = () => {
+      const root = composeRootRef.current;
+      if (!root) return;
+
+      const viewport = window.visualViewport;
+      const bottom = viewport
+        ? viewport.height + viewport.offsetTop
+        : window.innerHeight;
+
+      const top = Math.max(
+        0,
+        root.getBoundingClientRect().top
+      );
+
+      setFitHeight(
+        Math.max(260, Math.floor(bottom - top - 20))
+      );
+    };
+
+    measure();
+
+    window.addEventListener('resize', measure);
+    window.visualViewport?.addEventListener('resize', measure);
+
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.visualViewport?.removeEventListener('resize', measure);
+    };
+  }, [fitCompose, isOnline]);
 
   const [tabValue, setTabValue] = useState(0);
   const [error, setError] = useState('');
@@ -198,22 +970,6 @@ const Redactar = () => {
     const sig = signatures.find(s => s.id === insertedSignatureId);
     return sig ? sig.name : 'Personalizada';
   }, [signatures, insertedSignatureId]);
-
-  const handleToChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setTo(event.target.value);
-  };
-
-  const handleCcChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setCc(event.target.value);
-  };
-
-  const handleBccChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setBcc(event.target.value);
-  };
-
-  const handleUnlockInput = (event: React.FocusEvent<HTMLInputElement>) => {
-    event.currentTarget.removeAttribute("readonly");
-  };
 
   const cleanupShareSession = async (sessionId: string | null) => {
     if (!sessionId || !('caches' in window)) return;
@@ -314,12 +1070,17 @@ const Redactar = () => {
     const shareSession = searchParams.get('shareSession');
     const shareError = searchParams.get('shareError');
 
+    if (shareError === 'tooLarge') {
+      setError('Los archivos compartidos superan el límite de 10 MB.');
+      return;
+    }
+
     if (shareError === '1') {
       setError('Android no pudo entregar los archivos compartidos. Intenta compartirlos nuevamente con Pixel Mail.');
       return;
     }
 
-    if (!shareSession || !('caches' in window)) return;
+    if (!shareSession || sending || !('caches' in window)) return;
 
     let cancelled = false;
 
@@ -337,7 +1098,9 @@ const Redactar = () => {
 
         for (const item of items) {
           const response = await cache.match(item.cacheUrl);
-          if (!response) continue;
+          if (!response) {
+            throw new Error('Archivo compartido incompleto');
+          }
           const blob = await response.blob();
           sharedFiles.push(new File(
             [blob],
@@ -354,7 +1117,78 @@ const Redactar = () => {
           throw new Error('No se recibieron archivos');
         }
 
-        startImportValidation(sharedFiles, 'Compartido desde WhatsApp', shareSession);
+        if (processedShareSessions.current.has(shareSession)) {
+          return;
+        }
+
+        const currentAttachments = sharedAttachmentsRef.current;
+
+        const currentBytes = currentAttachments.reduce(
+          (total, item) => total + item.size, 0
+        );
+
+        const incomingBytes = sharedFiles.reduce(
+          (total, file) => total + file.size, 0
+        );
+
+        const maxBytes = 10 * 1024 * 1024;
+
+        if (currentBytes + incomingBytes > maxBytes) {
+          processedShareSessions.current.add(shareSession);
+
+          setError(
+            'El tamaño total de los adjuntos no puede superar los 10 MB.'
+          );
+
+          await cleanupShareSession(shareSession);
+
+          if (!cancelled) {
+            navigate('/redactar', { replace: true });
+          }
+
+          return;
+        }
+
+        const importedItems: AttachmentItem[] = sharedFiles.map(
+          (file) => ({
+            id: crypto.randomUUID(),
+            file,
+            name: file.name,
+            type: file.type || 'application/octet-stream',
+            size: file.size,
+            previewUrl: file.type.startsWith('image/')
+              ? URL.createObjectURL(file)
+              : undefined,
+            source: 'share',
+            sourceSessionId: shareSession,
+            sourceLabel: 'Compartido desde Android'
+          })
+        );
+
+        processedShareSessions.current.add(shareSession);
+
+        const nextAttachments = [
+          ...currentAttachments,
+          ...importedItems
+        ];
+
+        sharedAttachmentsRef.current = nextAttachments;
+
+        setAttachments(nextAttachments);
+        setTabValue(0);
+        setError('');
+
+        showToast({
+          message: `${importedItems.length} archivo${importedItems.length === 1 ? '' : 's'} adjuntado${importedItems.length === 1 ? '' : 's'}`,
+          subtitle: 'Compartido desde Android',
+          severity: 'success'
+        });
+
+        await cleanupShareSession(shareSession);
+
+        if (!cancelled) {
+          navigate('/redactar', { replace: true });
+        }
       } catch (error) {
         console.error('[PIXEL MAIL SHARE] Error recuperando archivos compartidos', error);
         setError('No se pudieron recuperar los archivos compartidos. Intenta compartirlos nuevamente.');
@@ -366,7 +1200,7 @@ const Redactar = () => {
     return () => {
       cancelled = true;
     };
-  }, [searchParams]);
+  }, [searchParams, sending]);
 
   // Cargar correo referenciado para responder/reenviar o cargar firma activa por defecto
   useEffect(() => {
@@ -511,6 +1345,38 @@ const Redactar = () => {
     }
   };
 
+  const resolveComposeRecipients = () => {
+    const groups = [
+      { label: 'Para', raw: [to, draftTo].join(', ') },
+      { label: 'CC', raw: [cc, draftCc].join(', ') },
+      { label: 'CCO', raw: [bcc, draftBcc].join(', ') }
+    ];
+
+    const parsed = groups.map((group) => ({
+      label: group.label,
+      ...parseRecipientList(group.raw)
+    }));
+
+    const invalid = parsed.filter(
+      (group) => group.invalid.length > 0
+    );
+
+    if (invalid.length) {
+      setError(
+        'Revisa los destinatarios de: ' +
+        invalid.map((group) => group.label).join(', ')
+      );
+
+      return null;
+    }
+
+    return {
+      to: parsed[0].items.join(', '),
+      cc: parsed[1].items.join(', '),
+      bcc: parsed[2].items.join(', ')
+    };
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || sending) return;
@@ -538,7 +1404,10 @@ const Redactar = () => {
     const hasContent = hasText || hasHtmlContent || hasInlineImage || hasAttachments;
 
     const missingFields: string[] = [];
-    if (!to?.trim()) missingFields.push("destinatario");
+    const resolved = resolveComposeRecipients();
+    if (!resolved) return;
+
+    if (!resolved.to) missingFields.push("destinatario");
     if (!subject?.trim()) missingFields.push("asunto");
     if (!hasContent) missingFields.push("contenido o archivo adjunto");
 
@@ -568,7 +1437,20 @@ const Redactar = () => {
   };
 
   const sendEmailProceed = async () => {
-    if (!user) return;
+    if (!user || sending) return;
+
+    if (canEditSender && !senderAliasValid) {
+      setError('Revisa el alias del remitente.');
+      return;
+    }
+
+    const resolved = resolveComposeRecipients();
+    if (!resolved) return;
+
+    if (!resolved.to) {
+      setError('Falta completar el destinatario.');
+      return;
+    }
 
     // Obtener la firma seleccionada o la activa
     const selectedSignature = signatures.find(s => s.id === insertedSignatureId) || activeSignature;
@@ -666,10 +1548,14 @@ const Redactar = () => {
       });
 
       const formData = new FormData();
-      formData.append('to', to);
+      if (canEditSender && normalizedSenderAlias) {
+        formData.append('senderEmail', effectiveSender);
+      }
+
+      formData.append('to', resolved.to);
       formData.append('subject', subject);
-      if (cc?.trim()) formData.append('cc', cc);
-      if (bcc?.trim()) formData.append('bcc', bcc);
+      if (resolved.cc) formData.append('cc', resolved.cc);
+      if (resolved.bcc) formData.append('bcc', resolved.bcc);
       formData.append('html', finalHtml); // Usar finalHtml para Resend
       formData.append('text', bodyTextFinal || '');
 
@@ -708,10 +1594,26 @@ const Redactar = () => {
       console.log('[RESEND] success');
       console.log('[FIRESTORE] email saved in backend');
 
+      void rememberRecipientHistory([
+        resolved.to,
+        resolved.cc,
+        resolved.bcc
+      ]).catch((error) => {
+        console.warn(
+          '[RECIPIENT HISTORY] No se pudo actualizar',
+          error
+        );
+      });
+
+      setSenderAlias('');
+      setEditingSender(false);
       setSuccess(true);
       setTo('');
       setCc('');
       setBcc('');
+      setDraftTo('');
+      setDraftCc('');
+      setDraftBcc('');
       setSubject('');
       setMessage('');
       setInsertedSignatureId(null);
@@ -736,7 +1638,22 @@ const Redactar = () => {
   };
 
   return (
-    <Box sx={{ maxWidth: 900, mx: 'auto', animation: 'fadeIn 200ms ease-in-out' }}>
+    <Box
+      ref={composeRootRef}
+      sx={{
+        maxWidth: fitCompose ? 1200 : 900,
+        width: '100%',
+        mx: 'auto',
+        animation: 'fadeIn 200ms ease-in-out',
+        display: 'flex',
+        flexDirection: 'column',
+        minWidth: 0,
+        boxSizing: 'border-box',
+        height: fitCompose
+          ? (fitHeight ? `${fitHeight}px` : 'calc(100dvh - 96px)')
+          : 'auto'
+      }}
+    >
       <Dialog open={importDialogOpen} onClose={() => void cancelImport()} fullWidth maxWidth="sm">
         <DialogTitle sx={{ fontWeight: 'bold' }}>Validar conversación de WhatsApp</DialogTitle>
         <DialogContent>
@@ -824,11 +1741,83 @@ const Redactar = () => {
         </DialogActions>
       </Dialog>
 
-      <Typography variant="h3" sx={{ fontWeight: 800, color: '#FFFFFF', letterSpacing: '-1px', mb: 3, fontSize: { xs: 'clamp(30px, 9vw, 42px)', md: '42px' } }}>
-        Redactar Correo
-      </Typography>
+      <Box sx={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        flexShrink: 0,
+        gap: 1,
+        mb: fitCompose ? 1.5 : 3
+      }}>
+        <Typography variant="h3" sx={{
+          fontWeight: 800,
+          color: '#FFFFFF',
+          letterSpacing: '-1px',
+          fontSize: fitCompose
+            ? { xs: '24px', md: '32px' }
+            : { xs: 'clamp(30px, 9vw, 42px)', md: '42px' }
+        }}>
+          Redactar Correo
+        </Typography>
 
-      <Paper component="form" onSubmit={handleSubmit} autoComplete="off" sx={{ p: { xs: 2, sm: 4 }, borderRadius: '16px', border: '1px solid rgba(255,255,255,0.08)', bgcolor: '#131722', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={fitCompose}
+              onChange={(e) => setFitCompose(e.target.checked)}
+              color="primary"
+              size="small"
+            />
+          }
+          label="Ajustar a pantalla"
+          sx={{
+            m: 0,
+            color: '#B8C1D1',
+            '& .MuiFormControlLabel-label': {
+              fontSize: '12px',
+              fontWeight: 600
+            }
+          }}
+        />
+      </Box>
+
+      <Paper
+        component="form"
+        onSubmit={handleSubmit}
+        autoComplete="off"
+        sx={{
+          p: fitCompose ? { xs: 1.2, sm: 2 } : { xs: 2, sm: 4 },
+          borderRadius: '16px',
+          border: '1px solid rgba(255,255,255,0.08)',
+          bgcolor: '#131722',
+          width: '100%',
+          maxWidth: '100%',
+          minWidth: 0,
+          boxSizing: 'border-box',
+          display: 'flex',
+          flexDirection: 'column',
+          ...(fitCompose ? {
+            flex: 1,
+            minHeight: 0
+          } : {})
+        }}
+      >
+        <Box sx={{
+          minWidth: 0,
+          ...(fitCompose ? {
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            overflowX: 'auto',
+            scrollbarWidth: 'thin',
+            pr: 0.5,
+            '& .MuiTextField-root': {
+              mt: 0.8,
+              mb: 0.5
+            }
+          } : {})
+        }}>
 
         {error && <Alert severity="error" sx={{ mb: 3, borderRadius: '12px' }}>{error}</Alert>}
 
@@ -849,42 +1838,132 @@ const Redactar = () => {
           <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 'bold', minWidth: '28px', flexShrink: 0 }}>
             De:
           </Typography>
-          <Typography variant="body2" sx={{ color: '#FFFFFF', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-            {user?.email || "Cargando..."}
-          </Typography>
+          {editingSender && canEditSender ? (
+            <>
+              <TextField
+                size="small"
+                value={senderAlias}
+                disabled={sending}
+                error={!senderAliasValid}
+                placeholder={user?.email?.split('@')[0] || 'ventas'}
+                onChange={(event) =>
+                  setSenderAlias(event.target.value)
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+
+                    if (senderAliasValid) {
+                      setEditingSender(false);
+                    }
+                  }
+                }}
+                slotProps={{
+                  htmlInput: {
+                    maxLength: 64,
+                    autoComplete: 'off',
+                    spellCheck: false,
+                    'aria-label': 'Alias del remitente'
+                  }
+                }}
+                sx={{
+                  flex: 1,
+                  maxWidth: 340,
+                  minWidth: 0,
+                  m: '0 !important'
+                }}
+              />
+
+              <Typography
+                variant="body2"
+                sx={{
+                  color: 'text.secondary',
+                  fontWeight: 600,
+                  fontSize: '12px'
+                }}
+              >
+                @pixel.com.pe
+              </Typography>
+
+              <Button
+                type="button"
+                size="small"
+                disabled={!senderAliasValid || sending}
+                onClick={() => setEditingSender(false)}
+                sx={{ textTransform: 'none' }}
+              >
+                Listo
+              </Button>
+
+            </>
+          ) : (
+            <Typography
+              variant="body2"
+              sx={{
+                flex: 1,
+                color: '#FFFFFF',
+                fontWeight: 500,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                minWidth: 0
+              }}
+            >
+              {effectiveSender || 'Cargando...'}
+            </Typography>
+          )}
+
+          {canEditSender && !editingSender && (
+            <Button
+              type="button"
+              size="small"
+              disabled={sending}
+              onClick={() => setEditingSender(true)}
+              sx={{
+                textTransform: 'none',
+                fontSize: '12px',
+                minWidth: 48
+              }}
+            >
+              Editar
+            </Button>
+          )}
+
+          {canEditSender && senderAlias && (
+            <Button
+              type="button"
+              size="small"
+              disabled={sending}
+              onClick={() => {
+                setSenderAlias('');
+                setEditingSender(false);
+              }}
+              sx={{
+                textTransform: 'none',
+                fontSize: '11px',
+                color: 'text.secondary'
+              }}
+            >
+              Restablecer
+            </Button>
+          )}
         </Box>
 
         {/* Campo "Para" con botón CC/CCO integrado para móviles */}
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', width: '100%', minWidth: 0 }}>
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-            <TextField
-              fullWidth
+            <RecipientField
               label="Para"
-              placeholder="ejemplo@correo.com"
+              name="pixel_entry_a"
               value={to}
-              onChange={handleToChange}
-              margin="normal"
-              required
+              setValue={setTo}
+              draft={draftTo}
+              setDraft={setDraftTo}
+              suggestions={recipientSuggestions}
+              excludedRecipients={excludedRecipients}
+              onDeleteSuggestion={deleteRecipientSuggestion}
+              compact={fitCompose}
               disabled={sending}
-              name="pixel_recipient_primary"
-              id="pixel-recipient-primary"
-              type="text"
-              autoComplete="new-password"
-              slotProps={{
-                htmlInput: {
-                  autoComplete: "new-password",
-                  "data-lpignore": "true",
-                  "data-1p-ignore": "true",
-                  "data-form-type": "other",
-                  "aria-autocomplete": "none",
-                  inputMode: "email",
-                  readOnly: true,
-                  onFocus: handleUnlockInput
-                },
-                input: {
-                  sx: { borderRadius: '12px' }
-                }
-              }}
             />
           </Box>
 
@@ -914,61 +1993,31 @@ const Redactar = () => {
         {/* Campos CC y CCO colapsables y apilados en móvil */}
         {showCcBcc && (
           <Box sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', sm: 'row' }, width: '100%', minWidth: 0, mt: 0.5, mb: 1.0 }}>
-            <TextField
-              fullWidth
+            <RecipientField
               label="CC"
-              placeholder="copia@correo.com"
+              name="pixel_entry_b"
               value={cc}
-              onChange={handleCcChange}
-              margin="none"
+              setValue={setCc}
+              draft={draftCc}
+              setDraft={setDraftCc}
+              suggestions={recipientSuggestions}
+              excludedRecipients={excludedRecipients}
+              onDeleteSuggestion={deleteRecipientSuggestion}
+              compact={fitCompose}
               disabled={sending}
-              name="pixel_recipient_copy"
-              id="pixel-recipient-copy"
-              type="text"
-              autoComplete="new-password"
-              slotProps={{
-                htmlInput: {
-                  autoComplete: "new-password",
-                  "data-lpignore": "true",
-                  "data-1p-ignore": "true",
-                  "data-form-type": "other",
-                  "aria-autocomplete": "none",
-                  inputMode: "email",
-                  readOnly: true,
-                  onFocus: handleUnlockInput
-                },
-                input: {
-                  sx: { borderRadius: '12px' }
-                }
-              }}
             />
-            <TextField
-              fullWidth
+            <RecipientField
               label="CCO"
-              placeholder="copia-oculta@correo.com"
+              name="pixel_entry_c"
               value={bcc}
-              onChange={handleBccChange}
-              margin="none"
+              setValue={setBcc}
+              draft={draftBcc}
+              setDraft={setDraftBcc}
+              suggestions={recipientSuggestions}
+              excludedRecipients={excludedRecipients}
+              onDeleteSuggestion={deleteRecipientSuggestion}
+              compact={fitCompose}
               disabled={sending}
-              name="pixel_recipient_hidden"
-              id="pixel-recipient-hidden"
-              type="text"
-              autoComplete="new-password"
-              slotProps={{
-                htmlInput: {
-                  autoComplete: "new-password",
-                  "data-lpignore": "true",
-                  "data-1p-ignore": "true",
-                  "data-form-type": "other",
-                  "aria-autocomplete": "none",
-                  inputMode: "email",
-                  readOnly: true,
-                  onFocus: handleUnlockInput
-                },
-                input: {
-                  sx: { borderRadius: '12px' }
-                }
-              }}
             />
           </Box>
         )}
@@ -976,6 +2025,7 @@ const Redactar = () => {
         <TextField
           fullWidth
           label="Asunto"
+          size={fitCompose ? "small" : "medium"}
           value={subject}
           onChange={(e) => setSubject(e.target.value)}
           margin="normal"
@@ -988,7 +2038,7 @@ const Redactar = () => {
           }}
         />
 
-        <Box sx={{ borderBottom: 1, borderColor: 'rgba(255,255,255,0.08)', mb: 2, mt: 2 }}>
+        <Box sx={{ borderBottom: 1, borderColor: 'rgba(255,255,255,0.08)', mb: fitCompose ? 0.5 : 2, mt: fitCompose ? 0.5 : 2 }}>
           <Tabs value={tabValue} onChange={(_, newValue) => setTabValue(newValue)}>
             <Tab label="Redactar" sx={{ color: '#B8C1D1', '&.Mui-selected': { color: '#3B82F6' } }} />
             <Tab label="Vista Previa" sx={{ color: '#B8C1D1', '&.Mui-selected': { color: '#3B82F6' } }} />
@@ -997,10 +2047,21 @@ const Redactar = () => {
 
         {tabValue === 0 ? (
           <>
-            <Editor
-              content={message}
-              onChange={(html) => setMessage(html)}
-            />
+            <Box sx={fitCompose ? {
+              '& > .MuiBox-root': {
+                minHeight: 0,
+                mt: 0.5,
+                mb: 0.5
+              },
+              '& .MuiBox-root .ProseMirror': {
+                minHeight: '100px'
+              }
+            } : {}}>
+              <Editor
+                content={message}
+                onChange={(html) => setMessage(html)}
+              />
+            </Box>
 
             <Box sx={{ display: { xs: 'flex', md: 'none' }, mt: 2, mb: 1 }}>
               <input
@@ -1032,11 +2093,30 @@ const Redactar = () => {
               </Button>
             </Box>
 
-            <AttachmentManager
-              files={attachments}
-              onFilesChange={setAttachments}
-              fileInputRef={fileInputRef}
-            />
+            <Box sx={fitCompose ? {
+              '& > .MuiBox-root': {
+                mt: 0.8
+              },
+              '& .MuiPaper-root': {
+                p: 0.8
+              },
+              '& .MuiPaper-root > .MuiSvgIcon-root': {
+                fontSize: '22px',
+                mb: 0
+              },
+              '& .MuiList-root': {
+                py: 0
+              },
+              '& .MuiListItem-root': {
+                py: 0.2
+              }
+            } : {}}>
+              <AttachmentManager
+                files={attachments}
+                onFilesChange={setAttachments}
+                fileInputRef={fileInputRef}
+              />
+            </Box>
           </>
         ) : (
           <Box
@@ -1044,7 +2124,7 @@ const Redactar = () => {
               p: 3,
               border: '1px solid rgba(255,255,255,0.08)',
               borderRadius: '12px',
-              minHeight: 300,
+              minHeight: fitCompose ? 120 : 300,
               bgcolor: 'rgba(255,255,255,0.01)',
               mt: 2,
               mb: 1,
@@ -1055,9 +2135,15 @@ const Redactar = () => {
         )}
 
 
-        <Divider sx={{ borderColor: 'rgba(255,255,255,0.08)', my: 3 }} />
+        </Box>
 
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
+        <Divider sx={{
+          borderColor: 'rgba(255,255,255,0.08)',
+          my: fitCompose ? 1 : 3,
+          flexShrink: 0
+        }} />
+
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: fitCompose ? 1 : 2, flexShrink: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
             <FormControlLabel
               control={

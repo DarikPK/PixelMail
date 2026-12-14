@@ -1,3 +1,6 @@
+import BlockIcon from '@mui/icons-material/Block';
+import LockOutlined from '@mui/icons-material/LockOutlined';
+import SmartMailSearch from './SmartMailSearch';
 import {
   Box,
   Drawer,
@@ -13,7 +16,6 @@ import {
   useMediaQuery,
   useTheme,
   Button,
-  InputBase,
   Avatar,
   Menu,
   MenuItem,
@@ -44,7 +46,6 @@ import {
   Delete as DeleteIcon,
   Settings as SettingsIcon,
   Logout as LogoutIcon,
-  Search as SearchIcon,
   Notifications as NotificationsIcon,
   Folder as FolderIcon,
   LightMode as LightModeIcon,
@@ -294,6 +295,12 @@ const Layout = () => {
     } else if (location.pathname === '/enviados') {
       setActiveNav('enviados');
       setActiveFolderId(null);
+    } else if (location.pathname === '/privado') {
+      setActiveNav('privado');
+      setActiveFolderId(null);
+    } else if (location.pathname === '/lista-negra') {
+      setActiveNav('lista-negra');
+      setActiveFolderId(null);
     } else if (location.pathname === '/configuracion') {
       setActiveNav('configuracion');
       setActiveFolderId(null);
@@ -307,6 +314,8 @@ const Layout = () => {
     { text: `Enviados (${counts.sent})`, icon: <SendIcon />, path: '/enviados', key: 'enviados' },
     { text: `Archivados (${counts.archived})`, icon: <ArchiveIcon />, path: '/recibidos?tab=2', key: 'archivados' },
     { text: `Eliminados (${counts.deleted})`, icon: <DeleteIcon />, path: '/recibidos?tab=3', key: 'eliminados' },
+    { text: 'Privado', icon: <LockOutlined />, path: '/privado', key: 'privado' },
+    { text: 'Lista negra', icon: <BlockIcon />, path: '/lista-negra', key: 'lista-negra' },
     { text: 'Configuración', icon: <SettingsIcon />, path: '/configuracion', key: 'configuracion' },
   ];
 
@@ -324,9 +333,7 @@ const Layout = () => {
     }}>
       {/* Parte superior: Logo Pixel Mail (reducido, logo: 18px-20px) */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.0, py: 1.0, px: 0.5 }}>
-        <Box sx={{ width: 22, height: 22, borderRadius: '4px', bgcolor: 'primary.main', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#FFF', fontSize: '12px' }}>
-          P
-        </Box>
+        <Box component="img" src="/pixelmail-logo-v2-192.png" alt="Pixel Mail" sx={{ width: 30, height: 30, borderRadius: '7px', objectFit: 'contain', flexShrink: 0 }} />
         <Typography variant="h6" sx={{ fontWeight: 800, letterSpacing: '-0.5px', color: mode === 'dark' ? '#FFFFFF' : '#111827', fontSize: '15px' }}>
           PixelMail
         </Typography>
@@ -686,41 +693,8 @@ const Layout = () => {
             <MenuIcon />
           </IconButton>
 
-          {/* Buscador compacto con diseño ultra-limpio redondeado */}
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              bgcolor: mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.03)',
-              border: `1px solid ${mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.10)'}`,
-              borderRadius: { xs: '24px', md: '8px' },
-              px: 1.2,
-              height: { xs: '40px', md: '34px' },
-              width: '100%',
-              maxWidth: { xs: '100%', md: 380 },
-              transition: 'all 150ms ease-in-out',
-              '&:focus-within': {
-                bgcolor: mode === 'dark' ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
-                borderColor: '#3B82F6',
-                boxShadow: '0 0 0 2px rgba(59,130,246,0.15)'
-              }
-            }}
-          >
-            <SearchIcon sx={{ color: '#6F7A8A', mr: 0.8, fontSize: '16px' }} />
-            <InputBase
-              placeholder="Buscar correos..."
-              fullWidth
-              disabled
-              sx={{
-                color: mode === 'dark' ? '#FFFFFF' : '#111827',
-                fontSize: '13px',
-                '& .MuiInputBase-input::placeholder': {
-                  color: '#6F7A8A',
-                  opacity: 1
-                }
-              }}
-            />
-          </Box>
+          {/* PIXEL_SMART_SEARCH_V1 */}
+          <SmartMailSearch />
 
           {/* Acciones derecha: Notificaciones, Configuración, Cambio de Tema, Perfil */}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>

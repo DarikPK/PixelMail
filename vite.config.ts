@@ -10,7 +10,7 @@ export default defineConfig({
       // Pixel Mail decide cuándo activar una versión nueva para no interrumpir
       // redacciones, cargas, envíos o cambios sin guardar.
       registerType: 'prompt',
-      includeAssets: ['favicon.svg', 'pwa-192x192.png', 'pwa-512x512.png'],
+      includeAssets: ['favicon.svg', 'pixelmail-logo-v2-64.png', 'pixelmail-logo-v2-192.png', 'pixelmail-logo-v2-512.png', 'pixelmail-logo-v2-maskable.png'],
       manifest: {
         name: 'Pixel Mail',
         short_name: 'Pixel Mail',
@@ -34,45 +34,30 @@ export default defineConfig({
             files: [
               {
                 name: 'files',
-                accept: [
-                  'image/*',
-                  'video/*',
-                  'audio/*',
-                  'application/pdf',
-                  'application/msword',
-                  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                  'application/vnd.ms-excel',
-                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                  'application/vnd.ms-powerpoint',
-                  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-                  'text/plain',
-                  'text/csv',
-                  'application/zip',
-                  'application/x-zip-compressed'
-                ]
+                accept: ['*/*']
               }
             ]
           }
         },
         icons: [
           {
-            src: '/pwa-192x192.png',
+            src: '/pixelmail-logo-v2-192.png',
             sizes: '192x192',
             type: 'image/png'
           },
           {
-            src: '/pwa-512x512.png',
+            src: '/pixelmail-logo-v2-512.png',
             sizes: '512x512',
             type: 'image/png'
           },
           {
-            src: '/pwa-512x512.png',
+            src: '/pixelmail-logo-v2-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any'
           },
           {
-            src: '/pwa-512x512.png',
+            src: '/pixelmail-logo-v2-maskable.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable'

@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    match /pixelMailBlocklists/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['addresses'])
+        && request.resource.data.addresses is list
+        && request.resource.data.addresses.size() <= 500;
+    }
+    match /{top}/{remaining=**} {
+      allow read, write: if signedIn() && top != 'pixelMailBlocklists';
+    }
+  }
+}

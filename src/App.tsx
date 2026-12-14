@@ -1,3 +1,4 @@
+import ListaNegra from './pages/ListaNegra';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { CssBaseline } from '@mui/material';
 import { AuthProvider } from './contexts/AuthContext';
@@ -9,6 +10,9 @@ import { PwaUpdateProvider } from './contexts/PwaUpdateContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Layout from './components/Layout';
+import { PrivateFolderProvider } from './contexts/PrivateFolderContext';
+import Privado from './pages/Privado';
+import SmartMailSearch from './components/SmartMailSearch';
 import Login from './pages/Login';
 import Redactar from './pages/Redactar';
 import Enviados from './pages/Enviados';
@@ -22,6 +26,7 @@ function App() {
       <CssBaseline />
       <ToastProvider>
         <AuthProvider>
+          <PrivateFolderProvider>
           <EmailProvider>
             <SignatureProvider>
               <PwaUpdateProvider>
@@ -32,6 +37,9 @@ function App() {
                       <Route path="/" element={<Layout />}>
                         <Route index element={<Navigate to="/recibidos" replace />} />
                         <Route path="recibidos" element={<ProtectedRoute><Recibidos /></ProtectedRoute>} />
+                        <Route path="lista-negra" element={<ProtectedRoute><ListaNegra /></ProtectedRoute>} />
+                        <Route path="privado" element={<ProtectedRoute><Privado /></ProtectedRoute>} />
+                        <Route path="buscar" element={<ProtectedRoute><SmartMailSearch page /></ProtectedRoute>} />
                         <Route path="redactar" element={<ProtectedRoute><Redactar /></ProtectedRoute>} />
                         <Route path="enviados" element={<ProtectedRoute><Enviados /></ProtectedRoute>} />
                         <Route path="configuracion" element={<ProtectedRoute><Configuracion /></ProtectedRoute>} />
@@ -44,6 +52,7 @@ function App() {
               </PwaUpdateProvider>
             </SignatureProvider>
           </EmailProvider>
+          </PrivateFolderProvider>
         </AuthProvider>
       </ToastProvider>
     </CustomThemeProvider>

@@ -15,6 +15,18 @@ self.addEventListener('fetch', (event) => {
         value && typeof value === 'object' && typeof value.arrayBuffer === 'function'
       );
 
+      // PIXEL_DIRECT_SHARE_V1
+      const totalBytes = files.reduce(
+        (total, file) => total + Number(file.size || 0), 0
+      );
+
+      if (totalBytes > 10 * 1024 * 1024) {
+        return Response.redirect(
+          new URL('/redactar?shareError=tooLarge', self.location.origin).toString(),
+          303
+        );
+      }
+
       const sessionId = self.crypto?.randomUUID
         ? self.crypto.randomUUID()
         : `share-${Date.now()}-${Math.random().toString(36).slice(2)}`;

@@ -1,0 +1,79 @@
+[
+  {
+    "function": "sendEmail",
+    "revision": "sendemail-00024-dux",
+    "runtime": "nodejs22",
+    "memory": "512Mi",
+    "cpu": "1",
+    "sourceGeneration": "1797004308953465",
+    "environmentVariableNames": [
+      "EVENTARC_CLOUD_EVENT_SOURCE",
+      "FIREBASE_CONFIG",
+      "FUNCTION_REGION",
+      "FUNCTION_TARGET",
+      "GCLOUD_PROJECT",
+      "LOG_EXECUTION_ID",
+      "RESEND_API_KEY"
+    ],
+    "linkedSecrets": 0
+  },
+  {
+    "function": "resendInboundWebhook",
+    "revision": "resendinboundwebhook-00015-viy",
+    "runtime": "nodejs22",
+    "memory": "256Mi",
+    "cpu": "1",
+    "sourceGeneration": "1797019463068250",
+    "environmentVariableNames": [
+      "EVENTARC_CLOUD_EVENT_SOURCE",
+      "FIREBASE_CONFIG",
+      "FUNCTION_REGION",
+      "FUNCTION_SIGNATURE_TYPE",
+      "FUNCTION_TARGET",
+      "GCLOUD_PROJECT",
+      "LOG_EXECUTION_ID",
+      "RESEND_API_KEY",
+      "RESEND_RECEIVING_API_KEY",
+      "RESEND_WEBHOOK_SECRET"
+    ],
+    "linkedSecrets": 0
+  },
+  {
+    "function": "getAttachment",
+    "revision": "getattachment-00013-ciw",
+    "runtime": "nodejs22",
+    "memory": "256Mi",
+    "cpu": "1",
+    "sourceGeneration": "1796182819011134",
+    "environmentVariableNames": [
+      "EVENTARC_CLOUD_EVENT_SOURCE",
+      "FIREBASE_CONFIG",
+      "FUNCTION_REGION",
+      "FUNCTION_SIGNATURE_TYPE",
+      "FUNCTION_TARGET",
+      "GCLOUD_PROJECT",
+      "LOG_EXECUTION_ID",
+      "RESEND_API_KEY",
+      "RESEND_RECEIVING_API_KEY"
+    ],
+    "linkedSecrets": 0
+  },
+  {
+    "function": "sendTestPush",
+    "revision": "sendtestpush-00007-gex",
+    "runtime": "nodejs22",
+    "memory": "256Mi",
+    "cpu": "1",
+    "sourceGeneration": "1789450671195586",
+    "environmentVariableNames": [
+      "EVENTARC_CLOUD_EVENT_SOURCE",
+      "FIREBASE_CONFIG",
+      "FUNCTION_REGION",
+      "FUNCTION_SIGNATURE_TYPE",
+      "FUNCTION_TARGET",
+      "GCLOUD_PROJECT",
+      "LOG_EXECUTION_ID"
+    ],
+    "linkedSecrets": 0
+  }
+]

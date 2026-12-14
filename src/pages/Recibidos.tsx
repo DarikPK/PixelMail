@@ -1,3 +1,5 @@
+import BlockSenderButton from '../components/BlockSenderButton';
+import PrivateMoveButton from '../components/PrivateMoveButton';
 import {
   Box,
   Typography,
@@ -35,7 +37,7 @@ import { useEffect, useState, useMemo, Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { db } from '../config/firebase';
-import { doc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { doc, updateDoc } from 'firebase/firestore';
 import { useSearchParams } from 'react-router-dom';
 import EmailViewer from '../components/EmailViewer';
 import { useEmails } from '../contexts/EmailContext';
@@ -145,6 +147,7 @@ const Recibidos = () => {
     bulkToggleRead,
     bulkMoveToTrash,
     bulkDeleteForever,
+    deleteEmailsPermanently,
     bulkRestore,
     emailsPerPage
   } = useEmails();
@@ -229,7 +232,7 @@ const Recibidos = () => {
     if (!window.confirm(confirmMessage)) return;
 
     try {
-      await deleteDoc(doc(db, 'emails', email.id));
+      await deleteEmailsPermanently([email.id]);
       console.log(`[PIXEL MAIL INBOX] Correo ${email.id} eliminado definitivamente.`);
     } catch (error) {
       console.error("[PIXEL MAIL INBOX] Error al eliminar definitivamente:", error);
@@ -252,24 +255,11 @@ const Recibidos = () => {
 
     setEmptying(true);
     try {
-      const batchSize = 500;
-      let batch = writeBatch(db);
-      let count = 0;
+      await deleteEmailsPermanently(
+        targetEmails.map((email) => email.id)
+      );
 
-      for (const email of targetEmails) {
-        batch.delete(doc(db, 'emails', email.id));
-        count++;
-
-        if (count === batchSize) {
-          await batch.commit();
-          batch = writeBatch(db);
-          count = 0;
-        }
-      }
-
-      if (count > 0) {
-        await batch.commit();
-      }
+      setPage(1);
 
       console.log(`[PIXEL MAIL INBOX] Papelera de ${sectionName} vaciada con éxito.`);
     } catch (error) {
@@ -472,7 +462,7 @@ const Recibidos = () => {
           if (!window.confirm(confirmMessage)) return;
 
           try {
-            await deleteDoc(doc(db, 'emails', emailToShow.id));
+            await deleteEmailsPermanently([emailToShow.id]);
             setSelectedEmailId(null);
             console.log(`[PIXEL MAIL INBOX] Correo ${emailToShow.id} eliminado definitivamente.`);
           } catch (error) {
@@ -683,6 +673,8 @@ const Recibidos = () => {
                     {selectedEmailIds.length} seleccionados
                   </Typography>
 
+                  {activeNav !== 'eliminados' && <PrivateMoveButton />}
+                  {activeNav !== 'eliminados' && <BlockSenderButton />}
                   {/* Acciones para Eliminados */}
                   {activeNav === 'eliminados' ? (
                     <>

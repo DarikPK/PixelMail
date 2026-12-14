@@ -37,7 +37,7 @@ messaging.onBackgroundMessage((payload) => {
 
   const notificationOptions = {
     body: body,
-    icon: '/pwa-192x192.png',
+    icon: '/pixelmail-logo-v2-192.png',
     badge: '/favicon.svg', // Icono monocromático compatible
     tag: tag,
     data: {

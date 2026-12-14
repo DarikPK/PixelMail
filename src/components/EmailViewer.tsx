@@ -37,6 +37,7 @@ interface EmailViewerProps {
   onToggleDelete: () => void;
   onDeleteForever: () => void;
   onDownloadAttachment: (filename: string) => void;
+  privateMode?: boolean;
 }
 
 const blobToDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
@@ -62,7 +63,8 @@ const EmailViewer = ({
   onToggleArchive,
   onToggleDelete,
   onDeleteForever,
-  onDownloadAttachment
+  onDownloadAttachment,
+  privateMode = false
 }: EmailViewerProps) => {
   const { user } = useAuth();
   const [resolvedHtml, setResolvedHtml] = useState(email.html || '');
@@ -169,7 +171,7 @@ const EmailViewer = ({
 
   return (
     <Box>
-      <EmailActions
+      {!privateMode && <EmailActions
         emailId={email.id}
         read={email.read}
         starred={email.starred}
@@ -181,7 +183,7 @@ const EmailViewer = ({
         onToggleArchive={onToggleArchive}
         onToggleDelete={onToggleDelete}
         onDeleteForever={onDeleteForever}
-      />
+      />}
 
       <Paper sx={{ p: 3, borderRadius: 3 }}>
         <EmailHeader

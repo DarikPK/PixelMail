@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../config/firebase';
 import {
   collection,
@@ -20,6 +20,7 @@ import {
   type QuerySnapshot
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
+import { usePrivateFolder } from './PrivateFolderContext';
 
 export interface Attachment {
   id?: string;
@@ -99,6 +100,7 @@ interface EmailCounts {
 
 interface EmailContextType {
   emails: EmailData[];
+  privateEmails: EmailData[];
   loading: boolean;
   folders: Folder[];
   rules: Rule[];
@@ -120,6 +122,7 @@ interface EmailContextType {
   bulkToggleRead: (read: boolean) => Promise<void>;
   bulkMoveToTrash: () => Promise<void>;
   bulkDeleteForever: () => Promise<void>;
+  deleteEmailsPermanently: (ids: string[]) => Promise<void>;
   bulkRestore: () => Promise<void>;
   counts: EmailCounts;
   storageBreakdown: StorageBreakdown;
@@ -306,6 +309,8 @@ export const evaluateRule = (email: EmailData, rule: Rule): boolean => {
 
 export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
   const { user, loading: authLoading } = useAuth();
+  // PIXEL_PRIVATE_FOLDER_V1
+  const { ready: privateReady, ids: privateIds } = usePrivateFolder();
   const [rawEmails, setRawEmails] = useState<EmailData[]>([]);
   const [loading, setLoading] = useState(true);
   const [serverCounts, setServerCounts] = useState<EmailCounts | null>(null);
@@ -403,16 +408,26 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
     localStorage.setItem('pixelmail_rules', JSON.stringify(rules));
   }, [rules]);
 
+  // PIXEL_TRASH_SYNC_V1
+  const permanentlyDeletedIds = useRef(new Set<string>());
+  const countRequestVersion = useRef(0);
+
   const mergeEmailBatch = useCallback((batch: EmailData[]) => {
     if (batch.length === 0) return;
     setRawEmails((previous) => {
       const byId = new Map(previous.map((email) => [email.id, email]));
-      batch.forEach((email) => byId.set(email.id, email));
+      batch.forEach((email) => {
+        if (!permanentlyDeletedIds.current.has(email.id)) {
+          byId.set(email.id, email);
+        }
+      });
+      permanentlyDeletedIds.current.forEach((id) => byId.delete(id));
       return Array.from(byId.values()).sort((a, b) => b.receivedAt.getTime() - a.receivedAt.getTime());
     });
   }, []);
 
   const refreshCounts = useCallback(async () => {
+    const requestVersion = ++countRequestVersion.current;
     if (!user) return;
 
     try {
@@ -481,6 +496,8 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
         folderCounts[folder.id] = count;
         folderTotal += count;
       });
+
+      if (requestVersion !== countRequestVersion.current) return;
 
       setServerCounts({
         inbox: Math.max(0, activeInboundSnap.data().count - folderTotal),
@@ -632,7 +649,7 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [user, authLoading, mergeEmailBatch, refreshCounts]);
 
-  const emails: EmailData[] = useMemo(() => {
+  const allEmails: EmailData[] = useMemo(() => {
     return rawEmails.map((email) => {
       const emailCopy = { ...email };
 
@@ -651,6 +668,9 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
       return emailCopy;
     });
   }, [rawEmails, rules]);
+
+  const emails = useMemo(() => privateReady ? allEmails.filter(email => !privateIds.has(email.id)) : [], [allEmails, privateReady, privateIds]);
+  const privateEmails = useMemo(() => privateReady ? allEmails.filter(email => privateIds.has(email.id)) : [], [allEmails, privateReady, privateIds]);
 
   const loadedCounts = useMemo<EmailCounts>(() => {
     let inbox = 0;
@@ -696,7 +716,7 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [emails, folders]);
 
-  const counts = serverCounts || loadedCounts;
+  const counts = privateReady && privateIds.size === 0 ? (serverCounts || loadedCounts) : loadedCounts;
 
   const storageBreakdown: StorageBreakdown = useMemo(() => {
     let receivedBytes = 0;
@@ -706,7 +726,7 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
     let trashBytes = 0;
     let othersBytes = 0;
 
-    emails.forEach((email) => {
+    allEmails.forEach((email) => {
       const bytes = getEmailSizeBytes(email);
 
       if (email.deleted) {
@@ -731,7 +751,7 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
       }
     });
 
-    othersBytes = emails.length > 0 ? emails.length * 512 : 200000;
+    othersBytes = allEmails.length > 0 ? allEmails.length * 512 : 200000;
 
     const totalBytes = receivedBytes + sentBytes + attachmentsBytes + embeddedBytes + trashBytes + othersBytes;
     const limitBytes = 10 * 1024 * 1024 * 1024;
@@ -753,7 +773,7 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
       percentageUsed,
       lastUpdated: dateStr
     };
-  }, [emails]);
+  }, [allEmails]);
 
   const executeBatchUpdate = async (updateFields: any, successMessage: string) => {
     if (selectedEmailIds.length === 0) return;
@@ -822,22 +842,55 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
-  const bulkDeleteForever = async () => {
-    const confirmMessage = `¿Eliminar definitivamente estos ${selectedEmailIds.length} correos?\n\nEsta acción no se puede deshacer y también eliminará sus adjuntos correspondientes.`;
-    if (!window.confirm(confirmMessage)) return;
+  const deleteEmailsPermanently = async (ids: string[]) => {
+    const uniqueIds = Array.from(new Set(ids));
 
-    const batch = writeBatch(db);
-    selectedEmailIds.forEach((id) => {
-      batch.delete(doc(db, 'emails', id));
-    });
+    if (uniqueIds.length === 0) return;
 
     try {
-      await batch.commit();
-      setSelectedEmailIds([]);
-      void refreshCounts();
+      for (let i = 0; i < uniqueIds.length; i += 200) {
+        const chunk = uniqueIds.slice(i, i + 200);
+        const batch = writeBatch(db);
+
+        chunk.forEach((id) => {
+          batch.delete(doc(db, 'emails', id));
+        });
+
+        await batch.commit();
+
+        const removed = new Set(chunk);
+
+        chunk.forEach((id) => {
+          permanentlyDeletedIds.current.add(id);
+        });
+
+        setRawEmails((previous) =>
+          previous.filter((email) => !removed.has(email.id))
+        );
+
+        setSelectedEmailIds((previous) =>
+          previous.filter((id) => !removed.has(id))
+        );
+      }
+    } finally {
+      await refreshCounts();
+    }
+  };
+
+  const bulkDeleteForever = async () => {
+    if (selectedEmailIds.length === 0) return;
+
+    const confirmed = window.confirm(
+      `¿Eliminar definitivamente ${selectedEmailIds.length} correos?\n\nEsta acción no se puede deshacer.`
+    );
+
+    if (!confirmed) return;
+
+    try {
+      await deleteEmailsPermanently(selectedEmailIds);
     } catch (error) {
-      console.error('Error bulk deleting forever:', error);
-      throw error;
+      console.error('[PIXEL MAIL] Error eliminando correos:', error);
+      alert('No se pudo completar la eliminación.');
     }
   };
 
@@ -922,7 +975,8 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
     <EmailContext.Provider
       value={{
         emails,
-        loading,
+        privateEmails,
+        loading: loading || !privateReady,
         folders,
         rules,
         activeFolderId,
@@ -943,6 +997,7 @@ export const EmailProvider = ({ children }: { children: React.ReactNode }) => {
         bulkToggleRead,
         bulkMoveToTrash,
         bulkDeleteForever,
+        deleteEmailsPermanently,
         bulkRestore,
         counts,
         storageBreakdown,
